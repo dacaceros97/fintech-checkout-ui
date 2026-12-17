@@ -38,6 +38,48 @@ Usa cualquier fecha de vencimiento vigente (`MM/AA`, por ejemplo `12/29`) junto 
 | Tarjeta rechazada (`0000`) | Visa | `4000 0000 0002 0000` | `123` | Error `CARD_DECLINED` (permite reintentar) |
 | Error de red (`9999`) | Visa | `4000 0000 0006 9999` | `123` | Error `NETWORK_ERROR` (permite reintentar) |
 
+
+## Arquitectura
+
+El principio rector es la **separación estricta entre la capa de presentación (React)**, las **reglas puras de dominio** (`money.ts`, `cardValidation.ts`) y la **frontera de seguridad**: los datos sensibles (`PAN` y `CVV`) viven únicamente en memoria efímera del formulario y se eliminan en el instante en que se aprueba el pago.
+
+```mermaid
+flowchart TB
+    User["Usuario"]
+
+    subgraph UI["fintech-checkout-ui (React + TypeScript)"]
+        direction TB
+        App["App.tsx (Orquestador)<br/>Estado de producto, stock y flujo<br/>(Catálogo -> Pago -> Recibo)"]
+
+        subgraph Components["Componentes de Presentación"]
+            Prod["ProductSummary.tsx<br/>Imagen, stock y selector 1..stock<br/>Botón 'Comprar'"]
+            Form["PaymentForm.tsx<br/>Validación onBlur/onSubmit · ARIA<br/>Bloqueo doble envío · Limpieza PAN/CVV"]
+            Receipt["OrderReceipt.tsx<br/>TXN ID · Total · Solo last4 + marca<br/>Botón 'Realizar otra compra'"]
+        end
+
+        subgraph Pure["Lógica Pura (Sin dependencia de React)"]
+            Money["money.ts<br/>Cálculos exactos con Decimal.js"]
+            CardVal["cardValidation.ts<br/>Luhn · Marca · Vencimiento · CVV · Email"]
+        end
+
+        PaySvc["paymentService.ts (Simulador ~1.5s)<br/>Aprobado · CARD_DECLINED · NETWORK_ERROR"]
+    end
+
+    Storage["localStorage / sessionStorage / console.log<br/>(PROHIBIDO: siempre vacío)"]
+
+    User --> Prod
+    Prod --> Money
+    Prod -- "Clic en Comprar" --> App
+    App --> Form
+    Form --> CardVal
+    Form -- "Submit válido" --> PaySvc
+    PaySvc -- "Rechazo / Error red" --> Form
+    PaySvc -- "Aprobado (solo last4 + TXN)" --> App
+    App -- "Descuenta stock y limpia PAN/CVV" --> Receipt
+    Form -. "Nunca persiste ni loguea" .-x Storage
+    PaySvc -. "Nunca persiste ni loguea" .-x Storage
+```
+
 ## Decisiones Técnicas, Seguridad Fintech y Accesibilidad
 
 - **Aritmética monetaria exacta con `decimal.js`**: todos los cálculos de subtotal y total pasan por `src/utils/money.ts` usando `Decimal`, evitando imprecisiones de punto flotante IEEE 754 (como `0.1 + 0.2 !== 0.3` o redondeos erróneos en multiplicaciones como `49.99 * 3`).
